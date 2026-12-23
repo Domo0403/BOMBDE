@@ -141,7 +141,7 @@
           >
             <div>
               <h2 class="text-lg font-black text-slate-800 leading-snug">進階任務 (5×5)</h2>
-              <p class="text-xs text-slate-500 mt-1 font-medium">25 個包裹 · 詢問 2 位 · 秤重 2 次</p>
+              <p class="text-xs text-slate-500 mt-1 font-medium">25 個包裹 · 兩顆炸彈 · 詢問 1 位 · 秤重 4 次</p>
             </div>
             <span class="flex-shrink-0 text-xs font-bold px-3 py-1 rounded-md border border-rose-500 text-rose-600 bg-rose-50/40">
               困難
@@ -614,6 +614,7 @@
 
     function setBottomMode(mode) {
       state.bottomMode = mode;
+      state.firstPick = null;
       if (mode === 'defuse' && state.activeTab !== 'board') {
         switchTab('board');
       }
@@ -635,10 +636,11 @@
       const isNormal = state.mode === 'normal';
       state.size = isNormal ? 4 : 5;
       state.total = state.size * state.size;
-      state.maxAsk = isNormal ? 1 : 2;
-      state.maxWeigh = isNormal ? 3 : 2;
+      state.maxAsk = 1;
+      state.maxWeigh = isNormal ? 3 : 4;
       state.weighLeft = state.maxWeigh;
       state.hintRows = null;
+      state.firstPick = null;
       state.leftPan = [];
       state.rightPan = [];
       state.askedAnimals = [];
@@ -678,21 +680,10 @@
       const others = COLOR_KEYS.filter((k) => k !== bombColorKey);
       state.wolfDecoy = others[Math.floor(Math.random() * others.length)];
 
-      // 困難模式：重抽到任問兩位都剛好剩 6 個
-      if (!isNormal) {
-        dealHard();
-        for (let t = 1; pairError() > 0; t++) {
-          if (t % 300 === 0) { dealHard(); continue; }
-          // 微調：交換兩個包裹的數字或顏色，沒有變差就保留
-          const key = Math.random() < 0.5 ? 'number' : 'color';
-          const x = state.parcels[Math.floor(Math.random() * state.total)];
-          const y = state.parcels[Math.floor(Math.random() * state.total)];
-          const bombColor = state.parcels[state.bombIndex].color;
-          const before = pairError();
-          [x[key], y[key]] = [y[key], x[key]];
-          if (state.parcels[state.bombIndex].color !== bombColor || pairError() > before) [x[key], y[key]] = [y[key], x[key]];
-        }
-      }
+      state.bombs = [state.bombIndex];
+
+      // 困難模式：兩顆炸彈，任一提示都剛好剩 12 個
+      if (!isNormal) dealHard();
 
       setScaleTilt(0);
       document.getElementById('scaleResultBanner').innerHTML = `
@@ -716,35 +707,33 @@
     }
 
     function dealHard() {
-      const nums = shuffle(state.parcels.map((p) => p.number));
-      const colors = shuffle(state.parcels.map((p) => p.color));
-      state.parcels.forEach((p, i) => { p.number = nums[i]; p.color = colors[i]; });
-      state.bombIndex = Math.floor(Math.random() * state.total);
-      const b = state.parcels[state.bombIndex];
-      const others = COLOR_KEYS.filter((k) => k !== b.color);
-      state.wolfDecoy = others[Math.floor(Math.random() * others.length)];
-      // 一邊給 3 條、另一邊給 2 條，交叉剛好 6 格
-      const pick = (v, n) => [v, ...shuffle([0, 1, 2, 3, 4].filter((x) => x !== v)).slice(0, n - 1)].sort();
-      const rowCount = Math.random() < 0.5 ? 2 : 3;
-      state.hintRows = pick(b.row, rowCount);
-      state.hintCols = pick(b.col, 5 - rowCount);
+      const count = (k) => state.parcels.filter((p) => p.color === k).length;
+      const evens = state.parcels.filter((p) => p.number % 2 === 0); // 偶數剛好 12 個
+      let b1, b2, colors;
+      do {
+        [b1, b2] = shuffle([...evens]);
+        const own = [...new Set([b1.color, b2.color])];
+        colors = own.length === 2 ? own : [own[0], shuffle(COLOR_KEYS.filter((k) => k !== own[0]))[0]];
+      } while (count(colors[0]) + count(colors[1]) !== 12);
+      state.bombs = [b1.index, b2.index];
+      state.bombIndex = b1.index;
+      state.wolfColors = colors;
+      state.hintRows = makeZone([b1, b2], 'row', 'col');
+      state.hintCols = makeZone([b1, b2], 'col', 'row');
     }
 
-    function pairError() {
-      const b = state.parcels[state.bombIndex];
-      const tests = [
-        (p) => p.color === b.color || p.color === state.wolfDecoy,
-        (p) => p.number % 2 === b.number % 2,
-        (p) => state.hintRows.includes(p.row),
-        (p) => state.hintCols.includes(p.col)
-      ];
-      let error = 0;
-      for (let m = 0; m < 4; m++) {
-        for (let n = m + 1; n < 4; n++) {
-          error += Math.abs(state.parcels.filter((p) => tests[m](p) && tests[n](p)).length - 6);
-        }
+    // 兩整條線加另一條線的 2 格，共 12 格，且包含兩顆炸彈
+    function makeZone(bombs, main, cross) {
+      const all = [0, 1, 2, 3, 4];
+      for (;;) {
+        const [a, b, c] = shuffle([...all]);
+        const zone = { lines: [a, b].sort(), extra: c, cells: shuffle([...all]).slice(0, 2).sort() };
+        if (bombs.every((p) => inZone(zone, p[main], p[cross]))) return zone;
       }
-      return error;
+    }
+
+    function inZone(zone, line, pos) {
+      return zone.lines.includes(line) || (line === zone.extra && zone.cells.includes(pos));
     }
 
     function renderHeaderAndBadges() {
@@ -817,7 +806,7 @@
           p.safe ? 'parcel-safe' : '',
           inLeft ? 'parcel-in-left' : '',
           inRight ? 'parcel-in-right' : '',
-          state.bottomMode === 'defuse' ? 'ring-2 ring-rose-300/70' : ''
+          state.bottomMode === 'defuse' ? (state.firstPick === p.index ? 'ring-4 ring-rose-600' : 'ring-2 ring-rose-300/70') : ''
         ].join(' ');
 
         btn.onclick = () => onParcelClick(p.index);
@@ -851,6 +840,14 @@
       if (state.gameOver || state.isWeighing) return;
 
       if (state.bottomMode === 'defuse') {
+        if (state.bombs.length > 1) {
+          if (state.firstPick === null || state.firstPick === index) {
+            state.firstPick = state.firstPick === index ? null : index;
+            if (state.firstPick !== null) showToast('已選第 1 顆，再點第 2 顆');
+            renderAll();
+            return;
+          }
+        }
         openConfirmDefuse(index);
         return;
       }
@@ -942,22 +939,21 @@
       let text = '';
 
       if (animalId === 'wolf') {
-        const otherDef = COLOR_DEFS[state.wolfDecoy];
-        const pair = shuffle([bombColor, otherDef]);
-        text = `炸彈在「${pair[0].name}」或「${pair[1].name}」之間`;
+        const pair = shuffle(state.mode === 'normal' ? [bombColor, COLOR_DEFS[state.wolfDecoy]] : state.wolfColors.map((k) => COLOR_DEFS[k]));
+        text = `${state.mode === 'normal' ? '炸彈' : '兩顆炸彈都'}在「${pair[0].name}」或「${pair[1].name}」之間`;
       } else if (animalId === 'giraffe') {
-        text = `炸彈號碼是「${bomb.number % 2 === 1 ? '奇數' : '偶數'}」`;
+        text = `${state.mode === 'normal' ? '炸彈' : '兩顆炸彈'}號碼${state.mode === 'normal' ? '是' : '都是'}「${bomb.number % 2 === 1 ? '奇數' : '偶數'}」`;
       } else if (animalId === 'hedgehog') {
         if (state.size === 4) {
           text = bomb.row < 2 ? '炸彈在「上半部」（第 1～2 列）' : '炸彈在「下半部」（第 3～4 列）';
         } else {
-          text = `炸彈在橫列「第 ${state.hintRows.map((v) => v + 1).join('、')} 列」`;
+          text = `兩顆炸彈都在橫列「第 ${state.hintRows.lines.map((v) => v + 1).join('、')} 列，或第 ${state.hintRows.extra + 1} 列的第 ${state.hintRows.cells.map((v) => v + 1).join('、')} 行」`;
         }
       } else if (animalId === 'owl') {
         if (state.size === 4) {
           text = bomb.col < 2 ? '炸彈在「左邊」（第 1～2 行）' : '炸彈在「右邊」（第 3～4 行）';
         } else {
-          text = `炸彈在直行「第 ${state.hintCols.map((v) => v + 1).join('、')} 行」`;
+          text = `兩顆炸彈都在直行「第 ${state.hintCols.lines.map((v) => v + 1).join('、')} 行，或第 ${state.hintCols.extra + 1} 行的第 ${state.hintCols.cells.map((v) => v + 1).join('、')} 列」`;
         }
       }
 
@@ -1031,7 +1027,7 @@
 
     function getPanWeight(indices) {
       return indices.reduce((sum, idx) => {
-        if (idx === state.bombIndex) return sum + (state.bombWeight === 'heavy' ? 11 : 9);
+        if (state.bombs.includes(idx)) return sum + (state.bombWeight === 'heavy' ? 11 : 9);
         return sum + 10;
       }, 0);
     }
@@ -1140,25 +1136,24 @@
     // ==================== 拆彈確認與結算 ====================
     function openConfirmDefuse(index) {
       state.pendingDefuseIndex = index;
-      const p = state.parcels[index];
-      const c = COLOR_DEFS[p.color];
-      document.getElementById('confirmTargetPreview').innerHTML = `
-        <div class="w-16 h-16 rounded-xl border-2 ${c.lightBg} ${c.border} flex flex-col items-center justify-center">
-          <span class="w-3.5 h-3.5 rounded-full ${c.bg} mb-0.5"></span>
-          <span class="text-xl font-black ${c.text} leading-none">${p.number}</span>
-          <span class="text-[9px] font-bold text-slate-500">${c.name}</span>
-        </div>
-      `;
+      const picks = state.firstPick === null ? [index] : [state.firstPick, index];
+      document.getElementById('confirmTargetPreview').innerHTML = picks.map((i) => {
+        const p = state.parcels[i];
+        const c = COLOR_DEFS[p.color];
+        return `<div class="inline-flex w-16 h-16 mx-1 rounded-xl border-2 ${c.lightBg} ${c.border} flex-col items-center justify-center"><span class="text-xl font-black ${c.text} leading-none">${p.number}</span><span class="text-[9px] font-bold text-slate-500">${c.name}</span></div>`;
+      }).join('');
       document.getElementById('confirmDefuseModal').classList.remove('hidden');
     }
 
     function closeConfirmDefuse() {
       state.pendingDefuseIndex = null;
+      if (state.firstPick !== null) { state.firstPick = null; renderAll(); }
       document.getElementById('confirmDefuseModal').classList.add('hidden');
     }
 
     function confirmDefuse() {
       const targetIdx = state.pendingDefuseIndex;
+      const picks = state.firstPick === null ? [targetIdx] : [state.firstPick, targetIdx];
       closeConfirmDefuse();
       if (targetIdx === null) return;
 
@@ -1167,7 +1162,7 @@
       renderBottomBar();
       renderHeaderAndBadges();
 
-      const isWin = targetIdx === state.bombIndex;
+      const isWin = picks.length === state.bombs.length && picks.every((i) => state.bombs.includes(i));
       const bomb = state.parcels[state.bombIndex];
       const bombColor = COLOR_DEFS[bomb.color];
       const weightText = state.bombWeight === 'heavy' ? '較重' : '較輕';
@@ -1197,21 +1192,15 @@
 
       document.getElementById('resultDetails').innerHTML = `
         <div class="flex flex-col gap-1.5 text-left">
-          <div class="flex items-center justify-between">
-            <span class="text-slate-500 font-bold">你的選擇</span>
-            <span class="font-bold px-2 py-0.5 rounded border ${chosenColor.badge}">${chosenColor.name} #${chosen.number}</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-slate-500 font-bold">真正炸彈</span>
-            <span class="font-bold px-2 py-0.5 rounded border ${bombColor.badge}">${bombColor.name} #${bomb.number}（${weightText}）</span>
-          </div>
+          ${[['你的選擇', picks], ['真正炸彈', state.bombs]].map(([label, list]) => `<div class="flex items-center justify-between"><span class="text-slate-500 font-bold">${label}</span><span class="flex gap-1">${list.map((i) => `<span class="font-bold px-2 py-0.5 rounded border ${COLOR_DEFS[state.parcels[i].color].badge}">${COLOR_DEFS[state.parcels[i].color].name} #${state.parcels[i].number}</span>`).join('')}</span></div>`).join('')}
+          <div class="text-right font-bold">炸彈重量：${weightText}</div>
           <div class="flex items-center justify-between pt-1 border-t border-slate-200/70">
             <span class="text-slate-500 font-bold">使用秤重</span>
             <span class="font-bold text-slate-700">${state.maxWeigh - state.weighLeft} / ${state.maxWeigh} 次</span>
           </div>
         </div>
         <div class="grid gap-1 mt-3" style="grid-template-columns: repeat(${state.size}, 1fr)">
-          ${state.parcels.map((p) => `<span class="rounded py-1 text-center font-black border ${p.index === state.bombIndex ? 'bg-rose-500 text-white border-rose-600' : COLOR_DEFS[p.color].badge}">${p.index === state.bombIndex ? '💣' : ''}${p.number}</span>`).join('')}
+          ${state.parcels.map((p) => `<span class="rounded py-1 text-center font-black border ${state.bombs.includes(p.index) ? 'bg-rose-500 text-white border-rose-600' : COLOR_DEFS[p.color].badge}">${state.bombs.includes(p.index) ? '💣' : ''}${p.number}</span>`).join('')}
         </div>
       `;
 
