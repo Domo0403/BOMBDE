@@ -706,18 +706,24 @@
       renderHistory();
     }
 
+    function countAround(cell, color) {
+      return state.parcels.filter((p) => p !== cell && p.color === color && Math.abs(p.row - cell.row) <= 1 && Math.abs(p.col - cell.col) <= 1).length;
+    }
+
     function dealHard() {
-      // 抽兩顆炸彈，並確認至少一顆的周圍有兩種顏色可以講
-      for (;;) {
+      // 小狼只講「周圍有 2 或 3 個」的顏色，而盡量至少 5 個包裹符合，避免一聽就鎖定
+      for (let t = 0; ; t++) {
         const [b1, b2] = shuffle([...state.parcels]);
         for (const bomb of shuffle([b1, b2])) {
-          const around = state.parcels.filter((p) => p !== bomb && Math.abs(p.row - bomb.row) <= 1 && Math.abs(p.col - bomb.col) <= 1);
-          const colors = [...new Set(around.map((p) => p.color))];
-          if (colors.length < 2) continue;
-          state.bombs = [b1.index, b2.index];
-          state.bombIndex = b1.index;
-          state.wolfColors = shuffle(colors).slice(0, 2);
-          return;
+          for (const color of shuffle([...COLOR_KEYS])) {
+            const n = countAround(bomb, color);
+            if (n < 2 || n > 3) continue;
+            if (state.parcels.filter((p) => countAround(p, color) === n).length < (t < 200 ? 5 : 1)) continue;
+            state.bombs = [b1.index, b2.index];
+            state.bombIndex = b1.index;
+            state.wolfHint = { color, n };
+            return;
+          }
         }
       }
     }
@@ -725,8 +731,8 @@
     function hardHint(id) {
       const [x, y] = state.bombs.map((i) => state.parcels[i]);
       if (id === 'wolf') {
-        const [c1, c2] = state.wolfColors.map((k) => COLOR_DEFS[k].name);
-        return `某一顆炸彈周圍 8 格裡有「${c1}」和「${c2}」`;
+        const { color, n } = state.wolfHint;
+        return `某一顆炸彈周圍 8 格裡有 ${n} 個${COLOR_DEFS[color].name}（不含自己）`;
       }
       if (id === 'giraffe') {
         return x.number % 2 === y.number % 2 ? '兩顆號碼「同奇偶」（相加、相差是偶數）' : '兩顆號碼「一奇一偶」（相加、相差是奇數）';
@@ -939,7 +945,7 @@
       let text = '';
 
       if (animalId === 'wolf') {
-        const pair = shuffle(state.mode === 'normal' ? [bombColor, COLOR_DEFS[state.wolfDecoy]] : state.wolfColors.map((k) => COLOR_DEFS[k]));
+        const pair = shuffle([bombColor, COLOR_DEFS[state.wolfDecoy || bomb.color]]);
         text = `${state.mode === 'normal' ? '炸彈' : '兩顆炸彈都'}在「${pair[0].name}」或「${pair[1].name}」之間`;
       } else if (animalId === 'giraffe') {
         text = `${state.mode === 'normal' ? '炸彈' : '兩顆炸彈'}號碼${state.mode === 'normal' ? '是' : '都是'}「${bomb.number % 2 === 1 ? '奇數' : '偶數'}」`;
