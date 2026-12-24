@@ -141,7 +141,7 @@
           >
             <div>
               <h2 class="text-lg font-black text-slate-800 leading-snug">進階任務 (5×5)</h2>
-              <p class="text-xs text-slate-500 mt-1 font-medium">25 個包裹 · 兩顆炸彈 · 詢問 1 位 · 秤重 4 次</p>
+              <p class="text-xs text-slate-500 mt-1 font-medium">25 個包裹 · 兩顆炸彈 · 詢問 2 位 · 秤重 5 次</p>
             </div>
             <span class="flex-shrink-0 text-xs font-bold px-3 py-1 rounded-md border border-rose-500 text-rose-600 bg-rose-50/40">
               困難
@@ -636,10 +636,10 @@
       const isNormal = state.mode === 'normal';
       state.size = isNormal ? 4 : 5;
       state.total = state.size * state.size;
-      state.maxAsk = 1;
-      state.maxWeigh = isNormal ? 3 : 4;
+      state.maxAsk = isNormal ? 1 : 2;
+      state.maxWeigh = isNormal ? 3 : 5;
       state.weighLeft = state.maxWeigh;
-      state.hintRows = null;
+      state.maxPan = isNormal ? 2 : 4;
       state.firstPick = null;
       state.leftPan = [];
       state.rightPan = [];
@@ -682,7 +682,7 @@
 
       state.bombs = [state.bombIndex];
 
-      // 困難模式：兩顆炸彈，任一提示都剛好剩 12 個
+      // 困難模式：兩顆炸彈，提示只講關係
       if (!isNormal) dealHard();
 
       setScaleTilt(0);
@@ -707,33 +707,33 @@
     }
 
     function dealHard() {
-      const count = (k) => state.parcels.filter((p) => p.color === k).length;
-      const evens = state.parcels.filter((p) => p.number % 2 === 0); // 偶數剛好 12 個
-      let b1, b2, colors;
-      do {
-        [b1, b2] = shuffle([...evens]);
-        const own = [...new Set([b1.color, b2.color])];
-        colors = own.length === 2 ? own : [own[0], shuffle(COLOR_KEYS.filter((k) => k !== own[0]))[0]];
-      } while (count(colors[0]) + count(colors[1]) !== 12);
-      state.bombs = [b1.index, b2.index];
-      state.bombIndex = b1.index;
-      state.wolfColors = colors;
-      state.hintRows = makeZone([b1, b2], 'row', 'col');
-      state.hintCols = makeZone([b1, b2], 'col', 'row');
-    }
-
-    // 兩整條線加另一條線的 2 格，共 12 格，且包含兩顆炸彈
-    function makeZone(bombs, main, cross) {
-      const all = [0, 1, 2, 3, 4];
+      // 抽兩顆炸彈，並確認至少一顆的周圍有兩種顏色可以講
       for (;;) {
-        const [a, b, c] = shuffle([...all]);
-        const zone = { lines: [a, b].sort(), extra: c, cells: shuffle([...all]).slice(0, 2).sort() };
-        if (bombs.every((p) => inZone(zone, p[main], p[cross]))) return zone;
+        const [b1, b2] = shuffle([...state.parcels]);
+        for (const bomb of shuffle([b1, b2])) {
+          const around = state.parcels.filter((p) => p !== bomb && Math.abs(p.row - bomb.row) <= 1 && Math.abs(p.col - bomb.col) <= 1);
+          const colors = [...new Set(around.map((p) => p.color))];
+          if (colors.length < 2) continue;
+          state.bombs = [b1.index, b2.index];
+          state.bombIndex = b1.index;
+          state.wolfColors = shuffle(colors).slice(0, 2);
+          return;
+        }
       }
     }
 
-    function inZone(zone, line, pos) {
-      return zone.lines.includes(line) || (line === zone.extra && zone.cells.includes(pos));
+    function hardHint(id) {
+      const [x, y] = state.bombs.map((i) => state.parcels[i]);
+      if (id === 'wolf') {
+        const [c1, c2] = state.wolfColors.map((k) => COLOR_DEFS[k].name);
+        return `某一顆炸彈周圍 8 格裡有「${c1}」和「${c2}」`;
+      }
+      if (id === 'giraffe') {
+        return x.number % 2 === y.number % 2 ? '兩顆號碼「同奇偶」（相加、相差是偶數）' : '兩顆號碼「一奇一偶」（相加、相差是奇數）';
+      }
+      const word = id === 'hedgehog' ? '橫列' : '直行';
+      const d = id === 'hedgehog' ? Math.abs(x.row - y.row) : Math.abs(x.col - y.col);
+      return `兩顆炸彈的${word}「${d === 0 ? '相同' : d === 1 ? '相鄰' : '不同也不相鄰'}」`;
     }
 
     function renderHeaderAndBadges() {
@@ -863,8 +863,8 @@
           state.leftPan = state.leftPan.filter((i) => i !== index);
         } else {
           state.rightPan = state.rightPan.filter((i) => i !== index);
-          if (state.leftPan.length >= 2) {
-            showToast('左盤最多放 2 個包裹');
+          if (state.leftPan.length >= state.maxPan) {
+            showToast(`左盤最多放 ${state.maxPan} 個包裹`);
             return;
           }
           state.leftPan.push(index);
@@ -874,8 +874,8 @@
           state.rightPan = state.rightPan.filter((i) => i !== index);
         } else {
           state.leftPan = state.leftPan.filter((i) => i !== index);
-          if (state.rightPan.length >= 2) {
-            showToast('右盤最多放 2 個包裹');
+          if (state.rightPan.length >= state.maxPan) {
+            showToast(`右盤最多放 ${state.maxPan} 個包裹`);
             return;
           }
           state.rightPan.push(index);
@@ -946,16 +946,14 @@
       } else if (animalId === 'hedgehog') {
         if (state.size === 4) {
           text = bomb.row < 2 ? '炸彈在「上半部」（第 1～2 列）' : '炸彈在「下半部」（第 3～4 列）';
-        } else {
-          text = `兩顆炸彈都在橫列「第 ${state.hintRows.lines.map((v) => v + 1).join('、')} 列，或第 ${state.hintRows.extra + 1} 列的第 ${state.hintRows.cells.map((v) => v + 1).join('、')} 行」`;
         }
       } else if (animalId === 'owl') {
         if (state.size === 4) {
           text = bomb.col < 2 ? '炸彈在「左邊」（第 1～2 行）' : '炸彈在「右邊」（第 3～4 行）';
-        } else {
-          text = `兩顆炸彈都在直行「第 ${state.hintCols.lines.map((v) => v + 1).join('、')} 行，或第 ${state.hintCols.extra + 1} 行的第 ${state.hintCols.cells.map((v) => v + 1).join('、')} 列」`;
         }
       }
+
+      if (state.mode !== 'normal') text = hardHint(animalId);
 
       state.askedAnimals.push({ id: animalId, text });
       renderAnimals();
